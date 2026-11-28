@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-11-28
+
+### Security
+- **Server-Side Path Containment**: Added `resolve_safe_filepath()` and `exists_safe_filepath()` in `nodes/common.py` using `os.path.realpath` and `os.path.commonpath` to restrict file access to ComfyUI's `input`/`output`/`temp` directories and block path traversal, drive-letter escapes, null bytes, unknown directory annotations, and escaping symlinks.
+- **Zero `innerHTML` & Escaped Selectors**: Rebuilt Nodes 2.0 (Vue) help popups using `document.createElement` and `textContent` only, and escaped `node.id` selectors via `CSS.escape`.
+- **Memory & Fetch Caps**: Added configurable video decode byte budget (`COMFYUI_REF_LOADER_MAX_VIDEO_BYTES`, default 8 GiB), cumulative 500 MP / 4,096-frame multi-frame image limits, and a 250 MB fetch byte cap (header + body length) across both `LoadAudioCrop` and `LoadVideoCrop`.
+- **CI Supply-Chain Hardening**: Pinned GitHub Actions in `.github/workflows/publish.yml` to immutable commit SHAs with `permissions: contents: read`.
+
+### Added
+- **Shared Backend & Frontend Modules**: Extracted `nodes/common.py`, `nodes/video_io.py`, and six pure ES modules under `web/lib/` (`view_url.js`, `canvas_ui.js`, `crop_controller.js`, `audio_utils.js`, `help_overlay.js`, `vue_compat.js`).
+- **Portable Test Suite & CI**: Tracked `tests/` in Git with isolated temporary directories and ComfyUI fallback shims (`tests/_comfy_env.py`), added Node.js frontend/dual-mode tests (`tests/test_frontend_modules.mjs`), and added `.github/workflows/ci.yml`.
+- **Crop-During-Decode**: `LoadVideoCrop` now applies spatial cropping on decoded `uint8` frames before `float32` tensor allocation, reducing peak RAM usage on cropped high-resolution videos.
+
+### Fixed
+- **Audio Fallback Window Slicing & 32-Bit PCM WAV**: Fixed `soundfile`, `torchaudio`, and `wave` fallback loaders to slice `[start_time, end_time]` accurately, fixed 32-bit int PCM WAV decoding, and returned `float` for `LoadAudioCrop` `duration`.
+- **`LoadImageCrop` Backend `aspect_ratio` & File Handles**: Enforced `aspect_ratio` center-cropping on the Python backend, wrapped `Image.open` in a `with` context manager, and fixed `IS_CHANGED` hashing for `dict` `crop` inputs.
+- **Video Quantization, PTS & UI Stability**: Fixed `MiniMax H3 (17n+5)` auto-quantization when `frame_count == 0`, non-zero initial stream PTS handling, `LoadVideoCrop` 8-handle aspect-locked crop resize bounds/anchoring, stacked `requestAnimationFrame` loop leaks, `audioBuffer` cleanup, and 60 FPS Vue DOM layout thrashing.
+
+---
+
 ## [1.1.7] - 2026-11-12
 
 ### Fixed
