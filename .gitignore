@@ -5,4 +5,4 @@ Thumbs.db
 desktop.ini
 .agents/
 .ruff_cache/
-tests/
+.pytest_cache/
