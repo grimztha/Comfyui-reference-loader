@@ -20,7 +20,7 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/sthao42/Comfyui-reference-loader.git
 ```
 
-Restart ComfyUI. No extra Python dependencies required (uses PyAV / standard ComfyUI libraries).
+Restart ComfyUI. Dependencies (`torch`, `numpy`, `pillow`, `av`) match standard ComfyUI environments and are declared in `pyproject.toml`.
 
 
 ---
@@ -29,12 +29,11 @@ Restart ComfyUI. No extra Python dependencies required (uses PyAV / standard Com
 
 This package reads files supplied by the user, so its security properties are:
 
-- **No custom routes**: file access in the browser goes through ComfyUI core's `/view` endpoint (restricted to the configured `input`/`output`/`temp` folders). The widgets additionally validate the `type` and reject `..`, absolute, and Windows drive-letter path segments before building a URL.
-- **No DOM injection**: all previews render to `<canvas>`; no `innerHTML`, `eval`, or `new Function` is used. All event listeners are removed when a node is deleted.
-- **Bounded decoding**: video loads stop after 1,000,000 decoded frames (set `frame_count` to bound shorter loads), and audio loads decode only the requested crop window — memory use is bounded by the crop, not the whole file.
-- **Waveform size cap**: video audio-waveform fetches abort when the file exceeds 250 MB.
-- **Symlinks**: as with ComfyUI core, a symlink/junction inside `input/` pointing elsewhere can escape the folder restriction. Keep your input folder under your control if the ComfyUI server is reachable by untrusted users.
-- **CORS**: only enabled when ComfyUI is started with `--enable-cors-header` (off by default).
+- **Server-side & client-side path containment**: No custom HTTP routes are registered; browser previews use ComfyUI core's `/view` endpoint. Both the frontend (`web/lib/view_url.js`) and Python backend (`nodes/common.py`) clamp directory `type` to `input`/`output`/`temp`, reject `..`, `.`, null bytes, absolute paths, and Windows drive letters, and verify `os.path.realpath` containment (blocking symlinks/junctions that point outside the allowed folder).
+- **No DOM injection**: Previews render to `<canvas>` and Nodes 2.0 help popups are constructed exclusively with `document.createElement` and `textContent`; no `.innerHTML`, `eval`, or `new Function` is used, and `node.id` selectors are escaped. All event listeners, timers, and observers are cleaned up when a node is removed.
+- **Bounded decoding & memory caps**: Video loads apply spatial crop during `uint8` decode and enforce a configurable byte budget (`COMFYUI_REF_LOADER_MAX_VIDEO_BYTES`, default 8 GiB) plus frame cap; image loads enforce a cumulative 500 MP pixel cap and 4,096 frame cap across animated sequences; audio loads slice `[start_time, end_time]` across all decoder backends (`PyAV`, `soundfile`, `torchaudio`, `wave`).
+- **Waveform size cap**: Both video and audio frontend waveform fetches abort when the file exceeds 250 MB (checked on both `Content-Length` and actual body byte length).
+- **CORS**: Only enabled when ComfyUI is started with `--enable-cors-header` (off by default).
 
 ---
 
