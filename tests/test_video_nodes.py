@@ -13,28 +13,33 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _comfy_env import ensure_comfy_test_env  # noqa: E402
+from _comfy_env import ensure_comfy_test_env
 
 TEMP_ROOT, INPUT_DIR, OUTPUT_DIR, TEMP_DIR = ensure_comfy_test_env()
 
-import folder_paths  # noqa: E402
-from nodes.audio_nodes import (  # noqa: E402
+import folder_paths
+
+from nodes.audio_nodes import (
     LoadAudioCrop,
     _load_audio_file,
     _load_audio_wave,
 )
-from nodes.common import (  # noqa: E402
+from nodes.common import (
     MAX_IMAGE_PIXELS_TOTAL,
     exists_safe_filepath,
     resolve_safe_filepath,
 )
-from nodes.image_nodes import (  # noqa: E402
+from nodes.image_nodes import (
     ASPECT_RATIOS as IMAGE_ASPECT_RATIOS,
+)
+from nodes.image_nodes import (
     DownscaleImageToMegapixels,
     LoadImageCrop,
 )
-from nodes.video_nodes import (  # noqa: E402
+from nodes.video_nodes import (
     ASPECT_RATIOS as VIDEO_ASPECT_RATIOS,
+)
+from nodes.video_nodes import (
     LoadVideoCrop,
     _parse_crop,
     fit_frames,
@@ -86,7 +91,7 @@ def _create_dummy_video_file(
         container.mux(packet)
 
     if include_audio and astream is not None:
-        total_audio_samples = int(round((num_frames / fps) * sample_rate))
+        total_audio_samples = round((num_frames / fps) * sample_rate)
         t = np.linspace(0, num_frames / fps, total_audio_samples, endpoint=False)
         sine = (0.5 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
         stereo_sine = np.stack([sine, sine], axis=0)
@@ -343,6 +348,7 @@ class ReferenceLoaderBackendTests(unittest.TestCase):
         self.assertEqual(audio["waveform"].shape[:2], (1, 2))
         self.assertEqual(mask.shape, (45, 240, 320))
         self.assertEqual((out_w, out_h, out_count, cur_idx), (320, 240, 45, 10))
+        self.assertEqual(effective_fps, 24.0)
         self.assertAlmostEqual(duration, 45 / 24.0, delta=0.01)
         self.assertEqual(current_image.shape, (1, 240, 320, 3))
         self.assertEqual(markers_str, "5, 15, 30")
@@ -436,9 +442,11 @@ class ReferenceLoaderBackendTests(unittest.TestCase):
         self.assertAlmostEqual(out_bad_fps[5], 24.0, delta=0.1)
 
         # 9. Byte-budget memory cap enforcement
-        with mock.patch.dict(os.environ, {"COMFYUI_REF_LOADER_MAX_VIDEO_BYTES": "1024"}):
-            with self.assertRaises(ValueError):
-                node.load(video=video_name, start_frame=0, frame_count=5)
+        with (
+            mock.patch.dict(os.environ, {"COMFYUI_REF_LOADER_MAX_VIDEO_BYTES": "1024"}),
+            self.assertRaises(ValueError),
+        ):
+            node.load(video=video_name, start_frame=0, frame_count=5)
 
         # 10. Dict input + IS_CHANGED with dict crop
         dict_video = {"filename": video_name, "subfolder": "", "type": "input"}
@@ -610,9 +618,11 @@ class ReferenceLoaderBackendTests(unittest.TestCase):
         f1 = Image.new("RGB", (64, 64), (255, 0, 0))
         f2 = Image.new("RGB", (64, 64), (0, 255, 0))
         f1.save(gif_path, save_all=True, append_images=[f2])
-        with mock.patch("nodes.image_nodes.MAX_IMAGE_PIXELS_TOTAL", 64 * 64 + 10):
-            with self.assertRaises(ValueError):
-                node.load(image=gif_name)
+        with (
+            mock.patch("nodes.image_nodes.MAX_IMAGE_PIXELS_TOTAL", 64 * 64 + 10),
+            self.assertRaises(ValueError),
+        ):
+            node.load(image=gif_name)
         self.assertGreater(MAX_IMAGE_PIXELS_TOTAL, 0)
 
     def test_input_validation(self):

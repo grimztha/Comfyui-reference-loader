@@ -1,8 +1,7 @@
-"""Video processing nodes: LoadVideoCrop with visual frame timeline, audio extraction, model quantization, and crop controls."""
+"""Video processing nodes: LoadVideoCrop with visual timeline, audio extraction, quantization, and crop."""
 
 import os
 import re
-from typing import Optional
 
 import folder_paths  # type: ignore[import-not-found]
 import torch
@@ -50,7 +49,7 @@ FIT_MODES = [
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif", ".webp", ".m4v")
 
 
-def quantize_grid(mode: str, k: int = 8) -> Optional[tuple[int, int]]:
+def quantize_grid(mode: str, k: int = 8) -> tuple[int, int] | None:
     """Return (step, offset) for a quantization mode, or None for free."""
     if mode == QUANTIZE_CUSTOM:
         try:
@@ -120,8 +119,8 @@ def fit_frames(
 
     if mode == "cover":
         try:
-            keep_w = max(1, min(src_w, int(round(src_h * width / height))))
-            keep_h = max(1, min(src_h, int(round(src_w * height / width))))
+            keep_w = max(1, min(src_w, round(src_h * width / height)))
+            keep_h = max(1, min(src_h, round(src_w * height / width)))
         except (TypeError, ValueError, ZeroDivisionError):
             keep_w, keep_h = width, height
         x, y = max(0, (src_w - keep_w) // 2), max(0, (src_h - keep_h) // 2)
@@ -131,8 +130,8 @@ def fit_frames(
     else:  # contain
         scale = min(width / max(1, src_w), height / max(1, src_h))
         try:
-            inner_w = max(1, min(width, int(round(src_w * scale))))
-            inner_h = max(1, min(height, int(round(src_h * scale))))
+            inner_w = max(1, min(width, round(src_w * scale)))
+            inner_h = max(1, min(height, round(src_h * scale)))
         except (TypeError, ValueError, ZeroDivisionError):
             inner_w, inner_h = width, height
         inner = _resize(chw, inner_w, inner_h)
@@ -208,7 +207,7 @@ class LoadVideoCrop:
             input_dir = folder_paths.get_input_directory()
             os.makedirs(input_dir, exist_ok=True)
             files = sorted(cls._list_video_files(input_dir))
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
             logger.warning("LoadVideoCrop.INPUT_TYPES failed to list input files: %s", exc)
             files = []
 
@@ -255,7 +254,10 @@ class LoadVideoCrop:
                     QUANTIZE_MODES,
                     {
                         "default": QUANTIZE_FREE,
-                        "tooltip": "Snap frame count to diffusion model requirements (Wan, Hunyuan, LTX, Cosmos, Mochi, MiniMax H3).",
+                        "tooltip": (
+                            "Snap frame count to diffusion model requirements "
+                            "(Wan, Hunyuan, LTX, Cosmos, Mochi, MiniMax H3)."
+                        ),
                     },
                 ),
                 "quantize_n": (
@@ -382,7 +384,7 @@ class LoadVideoCrop:
                 if audio is not None and "waveform" in audio:
                     sr = audio["sample_rate"]
                     try:
-                        max_s = int(round((count / effective_fps) * sr))
+                        max_s = round((count / effective_fps) * sr)
                     except (TypeError, ValueError, ZeroDivisionError):
                         max_s = audio["waveform"].shape[-1]
                     audio["waveform"] = audio["waveform"][:, :, :max_s].contiguous()
@@ -403,27 +405,27 @@ class LoadVideoCrop:
                 try:
                     if fit == "cover":
                         if current_aspect > target_aspect:
-                            crop_w = max(1, min(width, int(round(height * target_aspect))))
+                            crop_w = max(1, min(width, round(height * target_aspect)))
                             cx = max(0, (width - crop_w) // 2)
                             frames = frames[:, :, cx : cx + crop_w, :]
                         else:
-                            crop_h = max(1, min(height, int(round(width / target_aspect))))
+                            crop_h = max(1, min(height, round(width / target_aspect)))
                             cy = max(0, (height - crop_h) // 2)
                             frames = frames[:, cy : cy + crop_h, :, :]
                         height, width = frames.shape[1], frames.shape[2]
                         new_width, new_height = width, height
                     elif fit == "contain":
                         if current_aspect > target_aspect:
-                            new_height = max(1, int(round(width / target_aspect)))
+                            new_height = max(1, round(width / target_aspect))
                         else:
-                            new_width = max(1, int(round(height * target_aspect)))
+                            new_width = max(1, round(height * target_aspect))
                     elif fit == "stretch":
                         if current_aspect > target_aspect:
-                            new_width = max(1, int(round(height * target_aspect)))
+                            new_width = max(1, round(height * target_aspect))
                         else:
-                            new_height = max(1, int(round(width / target_aspect)))
-                except (TypeError, ValueError, ZeroDivisionError):
-                    pass
+                            new_height = max(1, round(width / target_aspect))
+                except (TypeError, ValueError, ZeroDivisionError) as exc:
+                    logger.debug("Aspect ratio fit calculation skipped: %s", exc)
 
         # Megapixel cap & divisible_by alignment (minimum multiple of 2 for video codecs)
         new_width, new_height = compute_scaled_dims(
@@ -461,21 +463,18 @@ class LoadVideoCrop:
         parsed_markers = []
         if markers:
             for m in re.findall(r"-?\d+", str(markers)):
-                try:
-                    idx = int(m)
-                    if idx < 0:
-                        idx = out_count + idx
-                    if 0 <= idx < out_count and idx not in parsed_markers:
-                        parsed_markers.append(idx)
-                except ValueError:
-                    pass
+                idx = int(m)
+                if idx < 0:
+                    idx = out_count + idx
+                if 0 <= idx < out_count and idx not in parsed_markers:
+                    parsed_markers.append(idx)
         parsed_markers.sort()
         markers_str = ", ".join(str(m) for m in parsed_markers)
 
         # Silent audio fallback if source video had no audio track
         if audio is None or audio.get("waveform") is None or audio["waveform"].shape[-1] == 0:
             try:
-                silent_samples = max(1, int(round(duration * 44100)))
+                silent_samples = max(1, round(duration * 44100))
             except (TypeError, ValueError, OverflowError):
                 silent_samples = 44100
             audio = {
@@ -543,7 +542,7 @@ class LoadVideoCrop:
                 markers,
                 playhead,
             )
-        except Exception:
+        except (OSError, ValueError, TypeError):
             return (
                 f"{video}:{start_frame}:{frame_count}:{fps}:{model_quantize}:{quantize_n}:"
                 f"{aspect_ratio}:{max_megapixels}:{divisible_by}:{fit}:{crop}:{markers}:{playhead}"

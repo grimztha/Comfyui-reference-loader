@@ -2,7 +2,7 @@
 
 import math
 import os
-from typing import Any, Optional
+from typing import Any
 
 import torch
 
@@ -11,6 +11,7 @@ from .common import (
     _f32_pcm,
     _parse_crop,
     get_max_video_decode_bytes,
+    get_pyav_error_types,
     logger,
 )
 
@@ -23,7 +24,7 @@ def _stream_start_sec(stream) -> float:
             if math.isfinite(val):
                 return val
     except (TypeError, ValueError):
-        pass
+        logger.debug("Unable to parse stream start_time for %r", stream)
     return 0.0
 
 
@@ -41,13 +42,33 @@ def _decode_audio_frame_tensor(aframe, n_channels: int) -> torch.Tensor:
     return buf
 
 
+def _safe_container_seek(
+    container,
+    pts: int,
+    *,
+    av_errors: tuple[type[BaseException], ...],
+    stream=None,
+    label: str = "video",
+) -> bool:
+    """Seek a PyAV container and log at debug level on failure."""
+    try:
+        if stream is not None:
+            container.seek(pts, stream=stream)
+        else:
+            container.seek(pts)
+        return True
+    except av_errors as exc:
+        logger.debug("Container %s seek(%s) failed: %s", label, pts, exc)
+        return False
+
+
 def _load_video_and_audio(
     filepath: str,
     start_frame: int = 0,
     frame_count: int = 0,
     target_fps: float = 0.0,
     crop: Any = "",
-) -> tuple[torch.Tensor, Optional[dict], float, int]:
+) -> tuple[torch.Tensor, dict | None, float, int]:
     """Decode video frames (with optional spatial crop-during-decode) and audio track.
 
     When `crop` is provided, each decoded uint8 RGB frame is cropped immediately
@@ -58,6 +79,7 @@ def _load_video_and_audio(
     if not filepath or not os.path.isfile(filepath):
         raise FileNotFoundError(f"Video file not found: {filepath}")
 
+    av_errors = get_pyav_error_types(av)
     max_bytes = get_max_video_decode_bytes()
 
     with av.open(filepath) as container:
@@ -76,7 +98,7 @@ def _load_video_and_audio(
         vstream.thread_type = "AUTO"
 
         v_start_sec = _stream_start_sec(vstream)
-        base_pts_sec: Optional[float] = v_start_sec if v_start_sec != 0.0 else None
+        base_pts_sec: float | None = v_start_sec if v_start_sec != 0.0 else None
 
         # Seek close to start frame if needed
         seek_offset_sec = max(0.0, (start_frame / src_fps) - 0.5)
@@ -86,16 +108,13 @@ def _load_video_and_audio(
                 seek_pts = int(seek_sec / float(vstream.time_base))
             except (TypeError, ValueError, ZeroDivisionError):
                 seek_pts = 0
-            try:
-                container.seek(seek_pts, stream=vstream)
-            except Exception:
-                try:
-                    container.seek(0)
-                except Exception as exc:
-                    logger.debug("Fallback video seek(0) failed: %s", exc)
+            if not _safe_container_seek(
+                container, seek_pts, av_errors=av_errors, stream=vstream, label="video"
+            ):
+                _safe_container_seek(container, 0, av_errors=av_errors, label="video")
 
         raw_frames = []
-        crop_box: Optional[tuple[int, int, int, int]] = None
+        crop_box: tuple[int, int, int, int] | None = None
         crop_computed = False
         frame_idx = 0
         total_decoded = 0
@@ -132,7 +151,7 @@ def _load_video_and_audio(
                     pts_sec = max(0.0, raw_pts_sec - base_pts_sec)
                 else:
                     pts_sec = total_decoded / src_fps
-                approx_src_idx = int(round(pts_sec * src_fps))
+                approx_src_idx = round(pts_sec * src_fps)
             except (TypeError, ValueError, ZeroDivisionError):
                 pts_sec = total_decoded / src_fps
                 approx_src_idx = total_decoded
@@ -153,10 +172,7 @@ def _load_video_and_audio(
                 break
 
         if not raw_frames:
-            try:
-                container.seek(0)
-            except Exception as exc:
-                logger.debug("Fallback video seek(0) failed: %s", exc)
+            _safe_container_seek(container, 0, av_errors=av_errors, label="video")
             crop_computed = False
             approx_float_bytes = 0
             for frame in container.decode(vstream):
@@ -175,11 +191,11 @@ def _load_video_and_audio(
                 req_count = (
                     frame_count
                     if frame_count > 0
-                    else max(1, int(round(total_src * (target_fps / src_fps))))
+                    else max(1, round(total_src * (target_fps / src_fps)))
                 )
                 req_count = max(1, req_count)
                 picks = [
-                    min(total_src - 1, max(0, int(round(i * (src_fps / target_fps)))))
+                    min(total_src - 1, max(0, round(i * (src_fps / target_fps))))
                     for i in range(req_count)
                 ]
             except (TypeError, ValueError, ZeroDivisionError):
@@ -226,18 +242,12 @@ def _load_video_and_audio(
 
                 if astream.time_base and seek_audio_sec > 0.5:
                     pts = int(seek_audio_sec / float(astream.time_base))
-                    try:
-                        container.seek(pts, stream=astream)
-                    except Exception:
-                        try:
-                            container.seek(0)
-                        except Exception:
-                            pass
+                    if not _safe_container_seek(
+                        container, pts, av_errors=av_errors, stream=astream, label="audio"
+                    ):
+                        _safe_container_seek(container, 0, av_errors=av_errors, label="audio")
                 else:
-                    try:
-                        container.seek(0)
-                    except Exception:
-                        pass
+                    _safe_container_seek(container, 0, av_errors=av_errors, label="audio")
 
                 aframes = []
                 decoded_audio_sec = seek_audio_sec
@@ -257,10 +267,7 @@ def _load_video_and_audio(
                         break
 
                 if not aframes:
-                    try:
-                        container.seek(0)
-                    except Exception:
-                        pass
+                    _safe_container_seek(container, 0, av_errors=av_errors, label="audio")
                     accumulated_sec = 0.0
                     for aframe in container.decode(astream):
                         buf = _decode_audio_frame_tensor(aframe, n_channels)
@@ -280,16 +287,16 @@ def _load_video_and_audio(
                         cat_wav = cat_wav.unsqueeze(0)
 
                     rel_start_sec = max(0.0, start_sec - first_pts_sec)
-                    start_samp = int(round(rel_start_sec * sr))
+                    start_samp = round(rel_start_sec * sr)
                     end_samp = min(
                         cat_wav.shape[-1],
-                        int(round((rel_start_sec + duration_sec) * sr)),
+                        round((rel_start_sec + duration_sec) * sr),
                     )
 
                     if start_samp < cat_wav.shape[-1] and end_samp > start_samp:
                         trimmed_wav = cat_wav[:, :, start_samp:end_samp].contiguous()
                     else:
-                        expected_len = max(1, int(round(duration_sec * sr)))
+                        expected_len = max(1, round(duration_sec * sr))
                         trimmed_wav = torch.zeros(
                             (1, cat_wav.shape[1], expected_len), dtype=torch.float32
                         )
@@ -298,7 +305,7 @@ def _load_video_and_audio(
                         "waveform": trimmed_wav,
                         "sample_rate": int(sr),
                     }
-            except Exception as exc:
+            except (*av_errors, TypeError, ZeroDivisionError) as exc:
                 logger.warning("Failed to decode audio from video %r: %s", filepath, exc)
 
         return frames_tensor, audio_dict, effective_fps, total_src

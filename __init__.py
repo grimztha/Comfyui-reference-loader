@@ -1,4 +1,4 @@
-"""ComfyUI Reference Loader nodes: interactive Load Video & Crop / Timeline, Load Image & Crop, and Load Audio & Crop."""
+"""ComfyUI Reference Loader nodes: interactive Video, Image, and Audio crop & timeline loaders."""
 
 __version__ = "1.2.0"
 

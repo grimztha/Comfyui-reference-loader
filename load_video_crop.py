@@ -22,11 +22,11 @@ except (ImportError, ValueError):
     )
 
 __all__ = [
-    "LoadVideoCrop",
     "ASPECT_RATIOS",
     "DIVISIBLE_BY",
     "FIT_MODES",
     "QUANTIZE_MODES",
+    "LoadVideoCrop",
     "_parse_crop",
     "quantize_count",
 ]

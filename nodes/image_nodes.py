@@ -69,7 +69,7 @@ class LoadImageCrop:
             input_dir = folder_paths.get_input_directory()
             os.makedirs(input_dir, exist_ok=True)
             files = sorted(cls._list_image_files(input_dir))
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
             logger.warning("LoadImageCrop.INPUT_TYPES failed to list input files: %s", exc)
             files = []
         return {
@@ -92,7 +92,10 @@ class LoadImageCrop:
                     ASPECT_RATIOS,
                     {
                         "default": "None",
-                        "tooltip": "Lock crop selection to a fixed aspect ratio (e.g. 16:9, 9:16, 1:1), or 'None' for freeform.",
+                        "tooltip": (
+                            "Lock crop selection to a fixed aspect ratio "
+                            "(e.g. 16:9, 9:16, 1:1), or 'None' for freeform."
+                        ),
                     },
                 ),
                 "max_megapixels": (
@@ -102,14 +105,20 @@ class LoadImageCrop:
                         "min": 0.0,
                         "max": 128.0,
                         "step": 0.01,
-                        "tooltip": "If the selected image area is larger than this many megapixels, then it is downscaled to it for output. Set to 0 to disable downscaling.",
+                        "tooltip": (
+                            "Downscale the selected image area if it exceeds this megapixel "
+                            "budget. Set to 0 to disable downscaling."
+                        ),
                     },
                 ),
                 "divisible_by": (
                     DIVISIBLE_BY,
                     {
                         "default": "disabled",
-                        "tooltip": "Snap output dimensions to multiples of 8, 16, 32, or 64 for VAE and model compatibility.",
+                        "tooltip": (
+                            "Snap output dimensions to multiples of 8, 16, 32, or 64 "
+                            "for VAE and model compatibility."
+                        ),
                     },
                 ),
             }
@@ -154,8 +163,9 @@ class LoadImageCrop:
 
                 total_pixels += w * h
                 if total_pixels > MAX_IMAGE_PIXELS_TOTAL:
+                    frame_num = len(output_images) + 1
                     raise ValueError(
-                        f"Cumulative image pixels exceed 500 megapixels ({w}x{h} across {len(output_images) + 1} frames)."
+                        f"Cumulative image pixels exceed 500 megapixels ({w}x{h} across {frame_num} frames)."
                     )
 
                 frame = i.convert("RGB")
@@ -193,12 +203,12 @@ class LoadImageCrop:
             current_aspect = width / max(1, height)
             if abs(current_aspect - target_aspect) > 0.005:
                 if current_aspect > target_aspect:
-                    crop_w = max(1, min(width, int(round(height * target_aspect))))
+                    crop_w = max(1, min(width, round(height * target_aspect)))
                     cx = max(0, (width - crop_w) // 2)
                     images = images[:, :, cx : cx + crop_w, :]
                     masks = masks[:, :, cx : cx + crop_w]
                 else:
-                    crop_h = max(1, min(height, int(round(width / target_aspect))))
+                    crop_h = max(1, min(height, round(width / target_aspect)))
                     cy = max(0, (height - crop_h) // 2)
                     images = images[:, cy : cy + crop_h, :, :]
                     masks = masks[:, cy : cy + crop_h, :]
@@ -246,7 +256,7 @@ class LoadImageCrop:
             return hash_file_and_params(
                 image_path, crop, aspect_ratio, max_megapixels, divisible_by
             )
-        except Exception:
+        except (OSError, ValueError, TypeError):
             return f"{image}:{crop}:{aspect_ratio}:{max_megapixels}:{divisible_by}"
 
     @classmethod
@@ -292,7 +302,10 @@ class DownscaleImageToMegapixels:
                         "min": 0.01,
                         "max": 128.0,
                         "step": 0.01,
-                        "tooltip": "Maximum output size in megapixels (1.0 = 1024x1024 pixels). Larger images are scaled down to fit; smaller ones pass through untouched.",
+                        "tooltip": (
+                            "Maximum output size in megapixels (1.0 = 1024x1024 pixels). "
+                            "Larger images are scaled down; smaller ones pass through untouched."
+                        ),
                     },
                 ),
                 "method": (

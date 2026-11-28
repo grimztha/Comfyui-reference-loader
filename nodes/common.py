@@ -11,7 +11,7 @@ import logging
 import math
 import os
 import re
-from typing import Any, Optional
+from typing import Any
 
 import folder_paths  # type: ignore[import-not-found]
 import torch
@@ -27,6 +27,16 @@ MAX_IMAGE_PIXELS_TOTAL = 500 * 1024 * 1024  # 500 MP cumulative across frames
 MAX_IMAGE_FRAMES = 4096
 MAX_DECODE_FRAMES = 1_000_000
 DEFAULT_MAX_VIDEO_DECODE_BYTES = 8 * 1024 * 1024 * 1024  # 8 GiB float32 tensor cap
+
+
+def get_pyav_error_types(av_module: Any) -> tuple[type[BaseException], ...]:
+    """Return PyAV error classes across PyAV <14 (AVError) and >=14 (FFmpegError)."""
+    types: list[type[BaseException]] = [OSError, ValueError, RuntimeError]
+    for attr in ("FFmpegError", "AVError"):
+        cls = getattr(av_module, attr, None)
+        if isinstance(cls, type) and issubclass(cls, BaseException):
+            types.append(cls)
+    return tuple(types)
 
 
 def get_max_video_decode_bytes() -> int:
@@ -61,7 +71,7 @@ ASPECT_RATIOS = [
     "21:9 (Ultrawide)",
 ]
 
-ASPECT_RATIO_VALUES: dict[str, Optional[tuple[int, int]]] = {
+ASPECT_RATIO_VALUES: dict[str, tuple[int, int] | None] = {
     "None": None,
     "none": None,
     "1:1 (Square)": (1, 1),
@@ -102,7 +112,7 @@ DIVISIBLE_BY = [
 ]
 
 
-def parse_aspect_ratio(val: Optional[str]) -> Optional[tuple[int, int]]:
+def parse_aspect_ratio(val: str | None) -> tuple[int, int] | None:
     """Parse aspect ratio string into (w, h) tuple, or None for free/disabled."""
     if not val:
         return None
@@ -127,15 +137,12 @@ def parse_aspect_ratio(val: Optional[str]) -> Optional[tuple[int, int]]:
 
 def _parse_crop(
     crop: Any, width: int, height: int
-) -> Optional[tuple[int, int, int, int]]:
+) -> tuple[int, int, int, int] | None:
     """Return (x0, y0, x1, y1) pixel box, or None for full image."""
     if not crop or width <= 0 or height <= 0:
         return None
     try:
-        if isinstance(crop, dict):
-            data = crop
-        else:
-            data = json.loads(str(crop))
+        data = crop if isinstance(crop, dict) else json.loads(str(crop))
         if not isinstance(data, dict):
             return None
         x = float(data.get("x", 0))
@@ -189,7 +196,7 @@ def compute_scaled_dims(
             if user_div > 1:
                 div = user_div
         except (ValueError, TypeError):
-            pass
+            logger.debug("Invalid divisible_by=%r; using %d", divisible_by, div)
 
     if div > 1:
         new_width = max(div, round(new_width / div) * div)
@@ -239,7 +246,7 @@ def is_within_directory(directory: str, target: str) -> bool:
         return False
 
 
-def _get_base_dir_for_type(dir_type: str) -> Optional[str]:
+def _get_base_dir_for_type(dir_type: str) -> str | None:
     """Resolve ComfyUI base directory for an allowed folder type."""
     if dir_type not in VALID_DIR_TYPES:
         return None
@@ -261,7 +268,7 @@ def _is_safe_relative_subpath(rel_path: str) -> bool:
     """Reject empty paths, null bytes, leading slashes, drive letters, and traversal."""
     if not rel_path or "\x00" in rel_path:
         return False
-    if rel_path.startswith("/") or rel_path.startswith("\\"):
+    if rel_path.startswith(("/", "\\")):
         return False
     if _DRIVE_LETTER_RE.match(rel_path):
         return False
@@ -302,7 +309,8 @@ def resolve_safe_filepath(media_arg: Any, node_name: str = "ReferenceLoader") ->
     # Delegate to ComfyUI's annotated resolver when available, then verify containment.
     try:
         candidate = folder_paths.get_annotated_filepath(normalized)
-    except Exception:
+    except (ValueError, TypeError, OSError, AttributeError) as exc:
+        logger.debug("folder_paths.get_annotated_filepath fallback for %r: %s", normalized, exc)
         candidate = os.path.abspath(os.path.join(base_dir, rel_name))
 
     candidate = os.path.abspath(candidate)
@@ -325,13 +333,13 @@ def hash_file_and_params(filepath: str, *params: Any) -> str:
     """Fast partial SHA-256 fingerprint combining file metadata, head/tail bytes, and params."""
     stat = os.stat(filepath)
     m = hashlib.sha256()
-    m.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode("utf-8"))
+    m.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())
     with open(filepath, "rb") as f:
         m.update(f.read(65536))
         if stat.st_size > 65536:
             f.seek(max(0, stat.st_size - 65536))
             m.update(f.read(65536))
-    m.update(json.dumps(params, sort_keys=True, default=str).encode("utf-8"))
+    m.update(json.dumps(params, sort_keys=True, default=str).encode())
     return m.digest().hex()
 
 
@@ -357,7 +365,7 @@ def list_media_files(
     if filter_fn is not None:
         try:
             return filter_fn(files, content_types)
-        except Exception as exc:
+        except (TypeError, ValueError, OSError, AttributeError, KeyError) as exc:
             logger.debug(
                 "filter_files_content_types failed for %s, falling back to extensions: %s",
                 content_types,
