@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-reference-loader"
-version = "1.2.0"
+version = "1.2.1"
 description = "Interactive visual crop, timeline, audio, and reference loading nodes for ComfyUI"
 readme = "README.md"
 requires-python = ">=3.10"

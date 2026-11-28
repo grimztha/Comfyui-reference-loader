@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-11-28
+
+### Fixed
+- **Strict Ruff Lint Compliance (`BLE001`, `S110`, `RUF`, `UP`, `SIM`, `PERF`)**: Narrowed all broad `except Exception` blocks across `nodes/` to explicit failure types (adding PyAV `<14`/`>=14` error helper `get_pyav_error_types()`), logged previously silent seek fallbacks via `_safe_container_seek()`, modernized annotations to `X | None`, removed redundant `int(round(...))` casts, and cleaned up imports and line lengths.
+- **CI & Local Lint Parity**: Enabled strict `[tool.ruff.lint]` rules in `pyproject.toml` and pinned `ruff==0.17.6` in `.github/workflows/ci.yml`.
+
+---
+
 ## [1.2.0] - 2026-11-28
 
 ### Security
